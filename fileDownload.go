@@ -411,9 +411,8 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 	
 	<div class="upload-form">
 		<h3>Upload File</h3>
-		<form enctype="multipart/form-data" action="/upload{{.CurrentPath}}" method="post">
-			<input type="file" name="uploadfile" required/>
-			<input type="submit" value="Upload" />
+		<form id="uploadForm" enctype="multipart/form-data" action="/upload{{.CurrentPath}}" method="post">
+			<input type="file" name="uploadfile" required onchange="this.form.submit()"/>
 		</form>
 	</div>
 	
