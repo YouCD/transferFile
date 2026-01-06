@@ -88,6 +88,41 @@ func mdlwr(h http.Handler) http.Handler {
 	return nil
 }
 
+// customMdlwr wraps the handler but excludes upload paths from the content-type override
+func customMdlwr(h http.Handler) http.Handler {
+	switch {
+	case IsDir(fileOrDir):
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// For upload requests, don't set the download headers
+			if strings.HasPrefix(r.URL.Path, "/upload") {
+				// Don't set content-type headers for upload requests
+				h.ServeHTTP(w, r)
+			} else {
+				// For regular file/directory requests, set the download headers
+				w.Header().Set("Content-Type", "application/octet-stream")
+				h.ServeHTTP(w, r)
+				if !keep {
+					shutdownFlag = true
+				}
+			}
+		})
+
+	case !IsDir(fileOrDir):
+		base := path.Base(fileOrDir)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Disposition", "attachment;filename="+base)
+			w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0, post-check=0, pre-check=0")
+			h.ServeHTTP(w, r)
+			if !keep {
+				shutdownFlag = true
+			}
+		})
+	}
+
+	return nil
+}
+
 // customFileServer creates a custom file server that mimics http.FileServer but with enhanced directory browsing
 func customFileServer(root http.FileSystem) http.Handler {
 	fmt.Println("正在启动文件服务")
@@ -100,12 +135,84 @@ type customHandler struct {
 }
 
 func (h *customHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Handle file upload
+	if r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/upload") {
+		h.handleUpload(w, r)
+		return
+	}
+
 	upath := r.URL.Path
 	if !strings.HasPrefix(upath, "/") {
 		upath = "/" + upath
 		r.URL.Path = upath
 	}
 	serveFile(w, r, h.root, path.Clean(upath))
+}
+
+// handleUpload handles file upload requests
+func (h *customHandler) handleUpload(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	// Parse the multipart form
+	err := r.ParseMultipartForm(32 << 20) // 32MB max memory
+	if err != nil {
+		http.Error(w, "Unable to parse form", http.StatusBadRequest)
+		return
+	}
+
+	file, handler, err := r.FormFile("uploadfile")
+	if err != nil {
+		http.Error(w, "Error retrieving file: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	defer file.Close()
+
+	// Get the target directory from URL path
+	relPath := strings.TrimPrefix(r.URL.Path, "/upload")
+	if relPath == "" || relPath == "/" {
+		relPath = "/"
+	} else {
+		relPath = path.Clean("/" + relPath)
+	}
+
+	// Convert to file system path
+	rootDir := string(h.root.(http.Dir))
+	var uploadDir string
+	if relPath == "/" {
+		uploadDir = rootDir
+	} else {
+		relPathClean := strings.TrimPrefix(relPath, "/")
+		uploadDir = filepath.Join(rootDir, relPathClean)
+	}
+
+	// Create the target file
+	targetPath := filepath.Join(uploadDir, handler.Filename)
+
+	// Ensure the target directory exists
+	if err := os.MkdirAll(uploadDir, 0755); err != nil {
+		http.Error(w, "Unable to create directory: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	dst, err := os.Create(targetPath)
+	if err != nil {
+		http.Error(w, "Unable to create file: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer dst.Close()
+
+	// Copy the uploaded file to the target
+	_, err = io.Copy(dst, file)
+	if err != nil {
+		http.Error(w, "Error saving file: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	// Redirect back to the directory
+	http.Redirect(w, r, relPath, http.StatusSeeOther)
 }
 
 // serveFile serves the file or directory at the given path
@@ -166,11 +273,38 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 		"td.size, th.size { text-align: center; }\n"+
 		"table { width: 100%%; border-collapse: collapse; }\n"+
 		"th, td { padding: 8px; text-align: left; border-bottom: 1px solid #ddd; }\n"+
+		".upload-form { margin: 20px 0; padding: 20px; border: 1px solid #eee; background-color: #f9f9f9; }\n"+
+		".upload-form input[type=\"file\"] { margin-right: 10px; }\n"+
+		".upload-form input[type=\"submit\"] { padding: 5px 15px; }\n"+
 		"</style>\n"+
 		"</head>\n"+
 		"<body>\n"+
-		"<h1>Index of %s</h1>\n"+
-		"<table>\n"+
+		"<h1>Index of %s</h1>\n", html.EscapeString(name), html.EscapeString(name))
+
+	// Add upload form - use a fixed upload endpoint and pass directory in URL
+	currentPath := r.URL.Path
+	if currentPath == "" {
+		currentPath = "/"
+	}
+	// Clean the path and make sure it works with our upload handler
+	uploadPath := strings.TrimPrefix(currentPath, "/")
+	if uploadPath == "" {
+		uploadPath = "/"
+	} else {
+		uploadPath = "/" + uploadPath
+	}
+	// Format the upload path correctly for the form
+	encodedPath := strings.Trim(uploadPath, "/")
+
+	fmt.Fprintf(w, "<div class=\"upload-form\">\n"+
+		"<h3>Upload File</h3>\n"+
+		"<form enctype=\"multipart/form-data\" action=\"/upload/%s\" method=\"post\">\n"+
+		"<input type=\"file\" name=\"uploadfile\" required/>\n"+
+		"<input type=\"submit\" value=\"Upload\" />\n"+
+		"</form>\n"+
+		"</div>\n", encodedPath)
+
+	fmt.Fprintf(w, "<table>\n"+
 		"<thead>\n"+
 		"<tr>\n"+
 		"<th>Name</th>\n"+
@@ -179,7 +313,7 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 		"<th>Modified</th>\n"+
 		"</tr>\n"+
 		"</thead>\n"+
-		"<tbody>\n", html.EscapeString(name), html.EscapeString(name))
+		"<tbody>\n")
 
 	// Add parent directory link if not at root
 	if r.URL.Path != "/" && r.URL.Path != "" {
@@ -238,7 +372,8 @@ func fileDownload() {
 		// 如果是文件夹默认为 持续运行 不关闭 服务
 		keep = true
 		handler := customFileServer(http.Dir(fileOrDir))
-		http.Handle("/", http.StripPrefix("/", mdlwr(handler)))
+		// 使用中间件处理
+		http.Handle("/", customMdlwr(handler))
 	case !IsDir(fileOrDir):
 		stat, err := os.Stat(fileOrDir)
 		if err != nil {
