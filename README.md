@@ -25,6 +25,29 @@ go build -o transferFile .
 
 服务器将在端口8080上启动。
 
+### 使用Docker运行
+
+#### 构建Docker镜像
+
+```bash
+docker build -t transferfile .
+```
+
+#### 运行Docker容器
+
+```bash
+docker run -d -p 9090:9090 --name transferfile -p 9090 .
+```
+
+
+你也可以挂载一个本地目录到容器中，以便在本地访问上传的文件：
+
+```bash
+docker run -d -p 9090:9090 -v /path/to/local/directory:/app/files --name transferfile -p 9090 /app/files
+```
+
+其中`/path/to/local/directory`替换为你本地的目录路径，`/app/files`是容器内存储文件的目录。
+
 ### 上传文件
 
 使用以下方式上传文件：
