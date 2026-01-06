@@ -4,11 +4,14 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"html"
+	"io"
 	"log"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -83,6 +86,129 @@ func mdlwr(h http.Handler) http.Handler {
 	return nil
 }
 
+// customFileServer creates a custom file server that mimics http.FileServer but with enhanced directory browsing
+func customFileServer(root http.FileSystem) http.Handler {
+	fmt.Println("正在启动文件服务")
+	return &customHandler{root: root}
+}
+
+// customHandler implements the http.Handler interface
+type customHandler struct {
+	root http.FileSystem
+}
+
+func (h *customHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	upath := r.URL.Path
+	if !strings.HasPrefix(upath, "/") {
+		upath = "/" + upath
+		r.URL.Path = upath
+	}
+	serveFile(w, r, h.root, path.Clean(upath))
+}
+
+// serveFile serves the file or directory at the given path
+func serveFile(w http.ResponseWriter, r *http.Request, fs http.FileSystem, name string) {
+	f, err := fs.Open(name)
+	if err != nil {
+		msg, code := toHTTPError(err)
+		http.Error(w, msg, code)
+		return
+	}
+	defer f.Close()
+
+	d, err := f.Stat()
+	if err != nil {
+		msg, code := toHTTPError(err)
+		http.Error(w, msg, code)
+		return
+	}
+
+	if d.IsDir() {
+		// Try to redirect if the directory name doesn't end in a slash
+		if !strings.HasSuffix(r.URL.Path, "/") {
+			http.Redirect(w, r, r.URL.Path+"/", http.StatusMovedPermanently)
+			return
+		}
+
+		// Serve directory index
+		serveDirectory(w, r, f, name)
+		return
+	}
+
+	// Serve the file
+	http.ServeContent(w, r, d.Name(), d.ModTime(), f.(io.ReadSeeker))
+}
+
+// serveDirectory serves an index of the directory
+func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name string) {
+	dirs, err := f.Readdir(-1)
+	if err != nil {
+		// Failed to read directory, return an error
+		msg, code := toHTTPError(err)
+		http.Error(w, msg, code)
+		return
+	}
+
+	sort.Slice(dirs, func(i, j int) bool { return dirs[i].Name() < dirs[j].Name() })
+
+	// Generate HTML directory listing
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprintf(w, "<!DOCTYPE html>\n"+
+		"<html>\n"+
+		"<head>\n"+
+		"<title>Index of %s</title>\n"+
+		"<style>\n"+
+		"body { font-family: Arial, sans-serif; margin: 40px; }\n"+
+		".directory { font-weight: bold; color: #0066cc; }\n"+
+		".file { color: #333; }\n"+
+		".size { text-align: right; }\n"+
+		"table { width: 100%%; border-collapse: collapse; }\n"+
+		"th, td { padding: 8px; text-align: left; border-bottom: 1px solid #ddd; }\n"+
+		"</style>\n"+
+		"</head>\n"+
+		"<body>\n"+
+		"<h1>Index of %s</h1>\n"+
+		"<table>\n"+
+		"<thead>\n"+
+		"<tr>\n"+
+		"<th>Name</th>\n"+
+		"<th>Size</th>\n"+
+		"<th>Type</th>\n"+
+		"<th>Modified</th>\n"+
+		"</tr>\n"+
+		"</thead>\n"+
+		"<tbody>\n", html.EscapeString(name), html.EscapeString(name))
+
+	for _, d := range dirs {
+		name := d.Name()
+		url := html.EscapeString(name)
+		if d.IsDir() {
+			url += "/"
+			fmt.Fprintf(w, "<tr><td><a class=\"directory\" href=\"%s\">%s/</a></td><td class=\"size\">-</td><td>Directory</td><td>%s</td></tr>\n",
+				url, html.EscapeString(name), d.ModTime().Format("2006-01-02 15:04:05"))
+		} else {
+			fmt.Fprintf(w, "<tr><td><a class=\"file\" href=\"%s\">%s</a></td><td class=\"size\">%d</td><td>File</td><td>%s</td></tr>\n",
+				url, html.EscapeString(name), d.Size(), d.ModTime().Format("2006-01-02 15:04:05"))
+		}
+	}
+
+	fmt.Fprintf(w, "</tbody>\n</table>\n"+
+		"<hr>\n"+
+		"<address>Custom File Server</address>\n"+
+		"</body>\n</html>")
+}
+
+// toHTTPError returns the HTTP error code corresponding to the given error
+func toHTTPError(err error) (msg string, httpStatus int) {
+	if os.IsNotExist(err) {
+		return "404 Not Found", http.StatusNotFound
+	}
+	if os.IsPermission(err) {
+		return "403 Forbidden", http.StatusForbidden
+	}
+	return "500 Internal Server Error", http.StatusInternalServerError
+}
+
 func fileDownload() {
 	server := NewServer()
 	go func() {
@@ -101,7 +227,7 @@ func fileDownload() {
 	case IsDir(fileOrDir):
 		// 如果是文件夹默认为 持续运行 不关闭 服务
 		keep = true
-		handler := http.FileServer(http.Dir(fileOrDir))
+		handler := customFileServer(http.Dir(fileOrDir))
 		http.Handle("/", http.StripPrefix("/", mdlwr(handler)))
 	case !IsDir(fileOrDir):
 		stat, err := os.Stat(fileOrDir)
