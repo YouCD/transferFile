@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"html"
 	"io"
 	"log"
 	"net/http"
@@ -13,6 +12,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"text/template"
 
 	"github.com/dustin/go-humanize"
 )
@@ -288,6 +289,24 @@ func serveFile(w http.ResponseWriter, r *http.Request, fs http.FileSystem, name 
 	http.ServeContent(w, r, d.Name(), d.ModTime(), f.(io.ReadSeeker))
 }
 
+// DirEntry represents a directory entry for the template
+type DirEntry struct {
+	Name     string
+	URL      string
+	Size     string
+	Type     string
+	Modified string
+	IsDir    bool
+	Path     string
+}
+
+// PageData represents the data for the directory page template
+type PageData struct {
+	Title       string
+	CurrentPath string
+	Entries     []DirEntry
+}
+
 // serveDirectory serves an index of the directory
 func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name string) {
 	dirs, err := f.Readdir(-1)
@@ -300,110 +319,154 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 
 	sort.Slice(dirs, func(i, j int) bool { return dirs[i].Name() < dirs[j].Name() })
 
-	// Generate HTML directory listing
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprintf(w, "<!DOCTYPE html>\n"+
-		"<html>\n"+
-		"<head>\n"+
-		"<title>Index of %s</title>\n"+
-		"<style>\n"+
-		"body { font-family: Arial, sans-serif; margin: 40px; }\n"+
-		".directory { font-weight: bold; color: #0066cc; }\n"+
-		".file { color: #333; }\n"+
-		"td.size, th.size { text-align: center; }\n"+
-		"table { width: 100%%; border-collapse: collapse; }\n"+
-		"th, td { padding: 8px; text-align: left; border-bottom: 1px solid #ddd; }\n"+
-		".upload-form { margin: 20px 0; padding: 20px; border: 1px solid #eee; background-color: #f9f9f9; }\n"+
-		".upload-form input[type=\"file\"] { margin-right: 10px; }\n"+
-		".upload-form input[type=\"submit\"] { padding: 5px 15px; }\n"+
-		".delete-btn { background-color: #ff4444; color: white; border: none; padding: 4px 8px; text-decoration: none; cursor: pointer; border-radius: 3px; font-size: 12px; }\n"+
-		".delete-btn:hover { background-color: #cc0000; }\n"+
-		".actions { text-align: center; }\n"+
-		"</style>\n"+
-		"<script>\n"+
-		"function deleteFile(filePath) {\n"+
-		"    if (confirm('确定要删除文件 \"' + filePath + '\" 吗？此操作不可撤销！')) {\n"+
-		"        fetch('/delete' + filePath, { method: 'DELETE' })\n"+
-		"            .then(response => {\n"+
-		"                if (response.ok) {\n"+
-		"                    alert('文件删除成功');\n"+
-		"                    window.location.reload();\n"+
-		"                } else {\n"+
-		"                    return response.text().then(text => { throw new Error(text) });\n"+
-		"                }\n"+
-		"            })\n"+
-		"            .catch(error => {\n"+
-		"                alert('删除失败: ' + error.message);\n"+
-		"            });\n"+
-		"    }\n"+
-		"}\n"+
-		"</script>\n"+
-		"</head>\n"+
-		"<body>\n"+
-		"<h1>Index of %s</h1>\n", html.EscapeString(name), html.EscapeString(name))
-
-	// Add upload form - use a fixed upload endpoint and pass directory in URL
-	currentPath := r.URL.Path
-	if currentPath == "" {
-		currentPath = "/"
-	}
-	// Clean the path and make sure it works with our upload handler
-	uploadPath := strings.TrimPrefix(currentPath, "/")
-	if uploadPath == "" {
-		uploadPath = "/"
-	} else {
-		uploadPath = "/" + uploadPath
-	}
-	// Format the upload path correctly for the form
-	encodedPath := strings.Trim(uploadPath, "/")
-
-	fmt.Fprintf(w, "<div class=\"upload-form\">\n"+
-		"<h3>Upload File</h3>\n"+
-		"<form enctype=\"multipart/form-data\" action=\"/upload/%s\" method=\"post\">\n"+
-		"<input type=\"file\" name=\"uploadfile\" required/>\n"+
-		"<input type=\"submit\" value=\"Upload\" />\n"+
-		"</form>\n"+
-		"</div>\n", encodedPath)
-
-	fmt.Fprintf(w, "<table>\n"+
-		"<thead>\n"+
-		"<tr>\n"+
-		"<th>Name</th>\n"+
-		"<th class=\"size\">Size</th>\n"+
-		"<th>Type</th>\n"+
-		"<th>Modified</th>\n"+
-		"<th class=\"actions\">Actions</th>\n"+
-		"</tr>\n"+
-		"</thead>\n"+
-		"<tbody>\n")
+	// Prepare data for the template
+	var entries []DirEntry
 
 	// Add parent directory link if not at root
 	if r.URL.Path != "/" && r.URL.Path != "" {
-		parentDir := "../"
-		fmt.Fprintf(w, "<tr><td><a class=\"directory\" href=\"%s\">%s</a></td><td class=\"size\">-</td><td>Directory</td><td>-</td><td class=\"actions\">-</td></tr>\n",
-			parentDir, "..")
+		entries = append(entries, DirEntry{
+			Name:     "..",
+			URL:      "../",
+			Size:     "-",
+			Type:     "Directory",
+			Modified: "-",
+			IsDir:    true,
+			Path:     r.URL.Path + "..",
+		})
 	}
 
 	for _, d := range dirs {
 		name := d.Name()
-		url := html.EscapeString(name)
-		escapedPath := html.EscapeString(r.URL.Path + url)
-
+		url := name
 		if d.IsDir() {
 			url += "/"
-			fmt.Fprintf(w, "<tr><td><a class=\"directory\" href=\"%s\">%s/</a></td><td class=\"size\">-</td><td>Directory</td><td>%s</td><td class=\"actions\"><button class=\"delete-btn\" onclick=\"deleteFile('%s')\">删除</button></td></tr>\n",
-				url, html.EscapeString(name), d.ModTime().Format("2006-01-02 15:04:05"), escapedPath)
-		} else {
-			humanSize := humanize.Bytes(uint64(d.Size()))
-			fmt.Fprintf(w, "<tr><td><a class=\"file\" href=\"%s\">%s</a></td><td class=\"size\">%s</td><td>File</td><td>%s</td><td class=\"actions\"><button class=\"delete-btn\" onclick=\"deleteFile('%s')\">删除</button></td></tr>\n",
-				url, html.EscapeString(name), humanSize, d.ModTime().Format("2006-01-02 15:04:05"), escapedPath)
 		}
+
+		entry := DirEntry{
+			Name:  name,
+			URL:   url,
+			Type:  "File",
+			IsDir: d.IsDir(),
+			Path:  r.URL.Path + url,
+		}
+
+		if d.IsDir() {
+			entry.Type = "Directory"
+			entry.Size = "-"
+			entry.Modified = d.ModTime().Format("2006-01-02 15:04:05")
+		} else {
+			entry.Size = humanize.Bytes(uint64(d.Size()))
+			entry.Modified = d.ModTime().Format("2006-01-02 15:04:05")
+		}
+
+		entries = append(entries, entry)
 	}
 
-	fmt.Fprintf(w, "</tbody>\n</table>\n"+
-		"<hr>\n"+
-		"<address>Custom File Server</address>\n"+
-		"</body>\n</html>")
+	data := PageData{
+		Title:       fmt.Sprintf("Index of %s", name),
+		CurrentPath: r.URL.Path,
+		Entries:     entries,
+	}
+
+	// Define the HTML template
+	tmpl := `
+<!DOCTYPE html>
+<html>
+<head>
+	<title>{{.Title}}</title>
+	<style>
+		body { font-family: Arial, sans-serif; margin: 40px; }
+		.directory { font-weight: bold; color: #0066cc; }
+		.file { color: #333; }
+		td.size, th.size { text-align: center; }
+		td.actions, th.actions { text-align: center; }
+		table { width: 100%; border-collapse: collapse; }
+		th, td { padding: 8px; text-align: left; border-bottom: 1px solid #ddd; }
+		.upload-form { margin: 20px 0; padding: 20px; border: 1px solid #eee; background-color: #f9f9f9; }
+		.upload-form input[type="file"] { margin-right: 10px; }
+		.upload-form input[type="submit"] { padding: 5px 15px; }
+		.delete-btn { background-color: #ff4444; color: white; border: none; padding: 4px 8px; text-decoration: none; cursor: pointer; border-radius: 3px; font-size: 12px; }
+		.delete-btn:hover { background-color: #cc0000; }
+	</style>
+	<script>
+		function deleteFile(filePath) {
+			if (confirm('确定要删除 \"' + filePath + '\" 吗？此操作不可撤销！')) {
+				fetch('/delete' + filePath, { method: 'DELETE' })
+					.then(response => {
+						if (response.ok) {
+							window.location.reload();
+						} else {
+							return response.text().then(text => { throw new Error(text) });
+						}
+					})
+					.catch(error => {
+						alert('删除失败: ' + error.message);
+					});
+			}
+		}
+	</script>
+</head>
+<body>
+	<h1>{{.Title}}</h1>
+	
+	<div class="upload-form">
+		<h3>Upload File</h3>
+		<form enctype="multipart/form-data" action="/upload{{.CurrentPath}}" method="post">
+			<input type="file" name="uploadfile" required/>
+			<input type="submit" value="Upload" />
+		</form>
+	</div>
+	
+	<table>
+		<thead>
+			<tr>
+				<th>Name</th>
+				<th class="size">Size</th>
+				<th>Type</th>
+				<th>Modified</th>
+				<th class="actions">Actions</th>
+			</tr>
+		</thead>
+		<tbody>
+			{{range .Entries}}
+			<tr>
+				<td>
+					{{if .IsDir}}
+						<a class="directory" href="{{.URL}}">{{.Name}}/</a>
+					{{else}}
+						<a class="file" href="{{.URL}}">{{.Name}}</a>
+					{{end}}
+				</td>
+				<td class="size">{{.Size}}</td>
+				<td>{{.Type}}</td>
+				<td>{{.Modified}}</td>
+				<td class="actions">
+					{{if ne .Name ".."}}
+						<button class="delete-btn" onclick="deleteFile('{{.Path}}')">删除</button>
+					{{else}}
+						-
+					{{end}}
+				</td>
+			</tr>
+			{{end}}
+		</tbody>
+	</table>
+	<hr>
+	<address>File Server</address>
+</body>
+</html>`
+
+	// Parse and execute the template
+	t, err := template.New("directory").Parse(tmpl)
+	if err != nil {
+		http.Error(w, "Template parsing error", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := t.Execute(w, data); err != nil {
+		log.Printf("Template execution error: %v", err)
+	}
 }
 
 // toHTTPError returns the HTTP error code corresponding to the given error
