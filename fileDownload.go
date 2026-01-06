@@ -179,6 +179,13 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 		"</thead>\n"+
 		"<tbody>\n", html.EscapeString(name), html.EscapeString(name))
 
+	// Add parent directory link if not at root
+	if r.URL.Path != "/" && r.URL.Path != "" {
+		parentDir := "../"
+		fmt.Fprintf(w, "<tr><td><a class=\"directory\" href=\"%s\">%s</a></td><td class=\"size\">-</td><td>Directory</td><td>%s</td></tr>\n",
+			parentDir, "..", "-")
+	}
+
 	for _, d := range dirs {
 		name := d.Name()
 		url := html.EscapeString(name)
