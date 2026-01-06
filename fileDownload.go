@@ -135,6 +135,11 @@ type customHandler struct {
 }
 
 func (h *customHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Handle file deletion
+	if r.Method == "DELETE" {
+		h.handleDelete(w, r)
+		return
+	}
 	// Handle file upload
 	if r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/upload") {
 		h.handleUpload(w, r)
@@ -147,6 +152,41 @@ func (h *customHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.URL.Path = upath
 	}
 	serveFile(w, r, h.root, path.Clean(upath))
+}
+
+// handleDelete handles file deletion requests
+func (h *customHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "DELETE" {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	// Get the file path from URL
+	filePath := strings.TrimPrefix(r.URL.Path, "/delete")
+	if filePath == "" {
+		http.Error(w, "File path not specified", http.StatusBadRequest)
+		return
+	}
+
+	// Convert to file system path
+	rootDir := string(h.root.(http.Dir))
+	fsPath := filepath.Join(rootDir, filePath)
+
+	// Check if file exists
+	if _, err := os.Stat(fsPath); os.IsNotExist(err) {
+		http.Error(w, "File does not exist", http.StatusNotFound)
+		return
+	}
+
+	// Remove the file or directory
+	if err := os.RemoveAll(fsPath); err != nil {
+		http.Error(w, "Unable to delete file: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	// Send success response
+	w.WriteHeader(http.StatusOK)
+	fmt.Fprintf(w, "File %s deleted successfully", filePath)
 }
 
 // handleUpload handles file upload requests
@@ -276,7 +316,28 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 		".upload-form { margin: 20px 0; padding: 20px; border: 1px solid #eee; background-color: #f9f9f9; }\n"+
 		".upload-form input[type=\"file\"] { margin-right: 10px; }\n"+
 		".upload-form input[type=\"submit\"] { padding: 5px 15px; }\n"+
+		".delete-btn { background-color: #ff4444; color: white; border: none; padding: 4px 8px; text-decoration: none; cursor: pointer; border-radius: 3px; font-size: 12px; }\n"+
+		".delete-btn:hover { background-color: #cc0000; }\n"+
+		".actions { text-align: center; }\n"+
 		"</style>\n"+
+		"<script>\n"+
+		"function deleteFile(filePath) {\n"+
+		"    if (confirm('确定要删除文件 \"' + filePath + '\" 吗？此操作不可撤销！')) {\n"+
+		"        fetch('/delete' + filePath, { method: 'DELETE' })\n"+
+		"            .then(response => {\n"+
+		"                if (response.ok) {\n"+
+		"                    alert('文件删除成功');\n"+
+		"                    window.location.reload();\n"+
+		"                } else {\n"+
+		"                    return response.text().then(text => { throw new Error(text) });\n"+
+		"                }\n"+
+		"            })\n"+
+		"            .catch(error => {\n"+
+		"                alert('删除失败: ' + error.message);\n"+
+		"            });\n"+
+		"    }\n"+
+		"}\n"+
+		"</script>\n"+
 		"</head>\n"+
 		"<body>\n"+
 		"<h1>Index of %s</h1>\n", html.EscapeString(name), html.EscapeString(name))
@@ -311,6 +372,7 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 		"<th class=\"size\">Size</th>\n"+
 		"<th>Type</th>\n"+
 		"<th>Modified</th>\n"+
+		"<th class=\"actions\">Actions</th>\n"+
 		"</tr>\n"+
 		"</thead>\n"+
 		"<tbody>\n")
@@ -318,21 +380,23 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 	// Add parent directory link if not at root
 	if r.URL.Path != "/" && r.URL.Path != "" {
 		parentDir := "../"
-		fmt.Fprintf(w, "<tr><td><a class=\"directory\" href=\"%s\">%s</a></td><td class=\"size\">-</td><td>Directory</td><td>%s</td></tr>\n",
-			parentDir, "..", "-")
+		fmt.Fprintf(w, "<tr><td><a class=\"directory\" href=\"%s\">%s</a></td><td class=\"size\">-</td><td>Directory</td><td>-</td><td class=\"actions\">-</td></tr>\n",
+			parentDir, "..")
 	}
 
 	for _, d := range dirs {
 		name := d.Name()
 		url := html.EscapeString(name)
+		escapedPath := html.EscapeString(r.URL.Path + url)
+
 		if d.IsDir() {
 			url += "/"
-			fmt.Fprintf(w, "<tr><td><a class=\"directory\" href=\"%s\">%s/</a></td><td class=\"size\">-</td><td>Directory</td><td>%s</td></tr>\n",
-				url, html.EscapeString(name), d.ModTime().Format("2006-01-02 15:04:05"))
+			fmt.Fprintf(w, "<tr><td><a class=\"directory\" href=\"%s\">%s/</a></td><td class=\"size\">-</td><td>Directory</td><td>%s</td><td class=\"actions\"><button class=\"delete-btn\" onclick=\"deleteFile('%s')\">删除</button></td></tr>\n",
+				url, html.EscapeString(name), d.ModTime().Format("2006-01-02 15:04:05"), escapedPath)
 		} else {
 			humanSize := humanize.Bytes(uint64(d.Size()))
-			fmt.Fprintf(w, "<tr><td><a class=\"file\" href=\"%s\">%s</a></td><td class=\"size\">%s</td><td>File</td><td>%s</td></tr>\n",
-				url, html.EscapeString(name), humanSize, d.ModTime().Format("2006-01-02 15:04:05"))
+			fmt.Fprintf(w, "<tr><td><a class=\"file\" href=\"%s\">%s</a></td><td class=\"size\">%s</td><td>File</td><td>%s</td><td class=\"actions\"><button class=\"delete-btn\" onclick=\"deleteFile('%s')\">删除</button></td></tr>\n",
+				url, html.EscapeString(name), humanSize, d.ModTime().Format("2006-01-02 15:04:05"), escapedPath)
 		}
 	}
 
@@ -371,6 +435,15 @@ func fileDownload() {
 	case IsDir(fileOrDir):
 		// 如果是文件夹默认为 持续运行 不关闭 服务
 		keep = true
+		// 添加删除文件的处理
+		http.HandleFunc("/delete/", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "DELETE" {
+				customHandler := &customHandler{root: http.Dir(fileOrDir)}
+				customHandler.handleDelete(w, r)
+			} else {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			}
+		})
 		handler := customFileServer(http.Dir(fileOrDir))
 		// 使用中间件处理
 		http.Handle("/", customMdlwr(handler))
