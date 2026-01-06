@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/dustin/go-humanize"
 )
 
 // fileHandler
@@ -161,7 +163,7 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 		"body { font-family: Arial, sans-serif; margin: 40px; }\n"+
 		".directory { font-weight: bold; color: #0066cc; }\n"+
 		".file { color: #333; }\n"+
-		".size { text-align: right; }\n"+
+		"td.size, th.size { text-align: center; }\n"+
 		"table { width: 100%%; border-collapse: collapse; }\n"+
 		"th, td { padding: 8px; text-align: left; border-bottom: 1px solid #ddd; }\n"+
 		"</style>\n"+
@@ -172,7 +174,7 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 		"<thead>\n"+
 		"<tr>\n"+
 		"<th>Name</th>\n"+
-		"<th>Size</th>\n"+
+		"<th class=\"size\">Size</th>\n"+
 		"<th>Type</th>\n"+
 		"<th>Modified</th>\n"+
 		"</tr>\n"+
@@ -194,8 +196,9 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 			fmt.Fprintf(w, "<tr><td><a class=\"directory\" href=\"%s\">%s/</a></td><td class=\"size\">-</td><td>Directory</td><td>%s</td></tr>\n",
 				url, html.EscapeString(name), d.ModTime().Format("2006-01-02 15:04:05"))
 		} else {
-			fmt.Fprintf(w, "<tr><td><a class=\"file\" href=\"%s\">%s</a></td><td class=\"size\">%d</td><td>File</td><td>%s</td></tr>\n",
-				url, html.EscapeString(name), d.Size(), d.ModTime().Format("2006-01-02 15:04:05"))
+			humanSize := humanize.Bytes(uint64(d.Size()))
+			fmt.Fprintf(w, "<tr><td><a class=\"file\" href=\"%s\">%s</a></td><td class=\"size\">%s</td><td>File</td><td>%s</td></tr>\n",
+				url, html.EscapeString(name), humanSize, d.ModTime().Format("2006-01-02 15:04:05"))
 		}
 	}
 
