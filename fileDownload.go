@@ -387,10 +387,14 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 		.upload-form input[type="submit"] { padding: 5px 15px; }
 		.delete-btn { background-color: #ff4444; color: white; border: none; padding: 4px 8px; text-decoration: none; cursor: pointer; border-radius: 3px; font-size: 12px; }
 		.delete-btn:hover { background-color: #cc0000; }
+		.progress-container { margin-top: 10px; display: none; }
+		.progress-bar { width: 100%; height: 20px; background-color: #f0f0f0; border-radius: 10px; overflow: hidden; }
+		.progress-fill { height: 100%; width: 0%; background-color: #4CAF50; transition: width 0.3s ease; }
+		.progress-text { text-align: center; margin-top: 5px; font-weight: bold; }
 	</style>
 	<script>
 		function deleteFile(filePath) {
-			if (confirm('确定要删除 \"' + filePath + '\" 吗？此操作不可撤销！')) {
+			if (confirm('确定要删除 "' + filePath + '" 吗？此操作不可撤销！')) {
 				fetch('/delete' + filePath, { method: 'DELETE' })
 					.then(response => {
 						if (response.ok) {
@@ -404,6 +408,75 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 					});
 			}
 		}
+		
+		function uploadFileWithProgress(formElement) {
+			const fileInput = formElement.querySelector('input[type="file"]');
+			const file = fileInput.files[0];
+			
+			if (!file) {
+				alert('请选择一个文件');
+				return;
+			}
+			
+			// 创建进度显示元素
+			let progressContainer = document.getElementById('progress-container');
+			if (!progressContainer) {
+				document.querySelector('.upload-form').insertAdjacentHTML('beforeend', 
+					'<div id="progress-container" class="progress-container">' +
+						'<div id="progress-bar" class="progress-bar">' +
+							'<div id="progress-fill" class="progress-fill"></div>' +
+						'</div>' +
+						'<div id="progress-text" class="progress-text">0%</div>' +
+					'</div>');
+				progressContainer = document.getElementById('progress-container');
+			}
+			
+			progressContainer.style.display = 'block';
+			document.getElementById('progress-fill').style.width = '0%';
+			document.getElementById('progress-text').textContent = '0%';
+			
+			const formData = new FormData(formElement);
+			
+			const xhr = new XMLHttpRequest();
+			
+			xhr.upload.addEventListener('progress', function(e) {
+				if (e.lengthComputable) {
+					const percentComplete = Math.round((e.loaded / e.total) * 100);
+					document.getElementById('progress-fill').style.width = percentComplete + '%';
+					document.getElementById('progress-text').textContent = percentComplete + '%';
+				}
+			});
+			
+			xhr.addEventListener('load', function() {
+				if (xhr.status === 200 || xhr.status === 303) {
+					// 上传成功，刷新页面
+					window.location.reload();
+				} else {
+					// 上传失败
+					alert('上传失败: ' + xhr.responseText);
+					progressContainer.style.display = 'none';
+				}
+			});
+			
+			xhr.addEventListener('error', function() {
+				alert('上传出错');
+				progressContainer.style.display = 'none';
+			});
+			
+			xhr.open('POST', formElement.action);
+			xhr.send(formData);
+			
+			// 阻止默认提交
+			return false;
+		}
+		
+		// 添加自动上传功能
+		function autoUploadFile(inputElement) {
+			const formElement = inputElement.form;
+			if (inputElement.files.length > 0) {
+				uploadFileWithProgress(formElement);
+			}
+		}
 	</script>
 </head>
 <body>
@@ -412,7 +485,7 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 	<div class="upload-form">
 		<h3>Upload File</h3>
 		<form id="uploadForm" enctype="multipart/form-data" action="/upload{{.CurrentPath}}" method="post">
-			<input type="file" name="uploadfile" required onchange="this.form.submit()"/>
+			<input type="file" name="uploadfile" required onchange="autoUploadFile(this)" />
 		</form>
 	</div>
 	
