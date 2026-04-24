@@ -286,6 +286,12 @@ func serveFile(w http.ResponseWriter, r *http.Request, fs http.FileSystem, name 
 		return
 	}
 
+	// Check if this is an install.sh file that needs template rendering
+	if strings.HasSuffix(name, "install.sh") {
+		serveTemplateFile(w, r, fs, name, d)
+		return
+	}
+
 	// Serve the file
 	http.ServeContent(w, r, d.Name(), d.ModTime(), f.(io.ReadSeeker))
 }
@@ -539,6 +545,45 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := t.Execute(w, data); err != nil {
 		log.WithCtx(r.Context()).Errorf("Template execution error: %v", err)
+	}
+}
+
+// serveTemplateFile serves a template file with variable substitution
+func serveTemplateFile(w http.ResponseWriter, r *http.Request, fs http.FileSystem, name string, d os.FileInfo) {
+	// Read the file content
+	f, err := fs.Open(name)
+	if err != nil {
+		http.Error(w, "Failed to open file", http.StatusInternalServerError)
+		return
+	}
+	defer f.Close()
+
+	content, err := io.ReadAll(f)
+	if err != nil {
+		http.Error(w, "Failed to read file", http.StatusInternalServerError)
+		return
+	}
+
+	// Parse and execute the template
+	tmpl, err := template.New(d.Name()).Parse(string(content))
+	if err != nil {
+		http.Error(w, "Template parsing error: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	// Prepare template data
+	data := map[string]string{
+		"IP":   GetIP(),
+		"Port": config.Port,
+	}
+
+	// Execute template and write to response
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Disposition", "attachment;filename="+d.Name())
+	if err := tmpl.Execute(w, data); err != nil {
+		log.WithCtx(r.Context()).Errorf("Template execution error: %v", err)
+		http.Error(w, "Template execution error", http.StatusInternalServerError)
+		return
 	}
 }
 

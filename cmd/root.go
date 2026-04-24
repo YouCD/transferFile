@@ -38,6 +38,11 @@ var rootCmd = &cobra.Command{
 	Use:  Name,
 	Long: fmt.Sprintf("%s is a tool for transferring files and folders between devices over a network.", Name),
 	Args: func(cmd *cobra.Command, args []string) error {
+		// 如果使用 --sw 标志,则不需要位置参数
+		sw, _ := cmd.Flags().GetBool("sw")
+		if sw {
+			return nil
+		}
 		if len(args) == 0 {
 			return fmt.Errorf("请指定文件或文件夹")
 		}
@@ -51,11 +56,24 @@ var rootCmd = &cobra.Command{
 			stop()
 		}()
 
-		fileOrDir := args[0]
-		config.FileOrDir = fileOrDir
-		if !config.Sw {
-			go pkg.FileDownload(ctx)
+		// 如果使用 --sw 标志,则使用 SwDir;否则使用位置参数
+		if config.Sw {
+			if config.SwDir == "" {
+				log.WithCtx(ctx).Error("请指定软件存放位置(--swDir)")
+				return
+			}
+			config.FileOrDir = config.SwDir
+		} else {
+			if len(args) == 0 {
+				log.WithCtx(ctx).Error("请指定文件或文件夹")
+				return
+			}
+			fileOrDir := args[0]
+			config.FileOrDir = fileOrDir
 		}
+
+		// 启动文件服务
+		go pkg.FileDownload(ctx)
 
 		if webdavPort != "" {
 			if pkg.IsDir(config.FileOrDir) {
