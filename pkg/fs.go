@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"github.com/gorilla/handlers"
-	"github.com/youcd/toolkit/log"
 	"io/fs"
 	"net/http"
 	"os"
@@ -14,6 +12,10 @@ import (
 	"strings"
 	"text/template"
 	"time"
+
+	"github.com/gorilla/handlers"
+	"github.com/youcd/toolkit/log"
+
 	"transferFile/pkg/config"
 )
 
@@ -102,6 +104,7 @@ func (f *Fs) Rendering(fullName string) (content []byte, err error) {
 	}
 	return c.Bytes(), nil
 }
+
 func NewServer() *http.Server {
 	return &http.Server{
 		Addr:        GetIP() + ":" + config.Port,

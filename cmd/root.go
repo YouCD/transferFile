@@ -2,11 +2,13 @@ package cmd
 
 import (
 	"fmt"
-	"github.com/spf13/cobra"
-	"github.com/youcd/toolkit/log"
 	"os"
 	"os/signal"
 	"syscall"
+
+	"github.com/spf13/cobra"
+	"github.com/youcd/toolkit/log"
+
 	"transferFile/pkg"
 	"transferFile/pkg/config"
 )

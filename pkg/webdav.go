@@ -2,9 +2,10 @@ package pkg
 
 import (
 	"context"
+	"net/http"
+
 	"github.com/youcd/toolkit/log"
 	"golang.org/x/net/webdav"
-	"net/http"
 )
 
 // WebDavHandler 创建一个带基本认证的WebDAV处理器

@@ -3,7 +3,6 @@ package pkg
 import (
 	"context"
 	"fmt"
-	"github.com/youcd/toolkit/log"
 	"io"
 	"net/http"
 	"os"
@@ -12,6 +11,9 @@ import (
 	"sort"
 	"strings"
 	"text/template"
+
+	"github.com/youcd/toolkit/log"
+
 	"transferFile/pkg/config"
 
 	"github.com/dustin/go-humanize"
@@ -232,7 +234,7 @@ func (h *customHandler) handleUpload(w http.ResponseWriter, r *http.Request) {
 	targetPath := filepath.Join(uploadDir, handler.Filename)
 
 	// Ensure the target directory exists
-	if err := os.MkdirAll(uploadDir, 0755); err != nil {
+	if err := os.MkdirAll(uploadDir, 0o755); err != nil {
 		http.Error(w, "Unable to create directory: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -584,7 +586,7 @@ func FileDownload(ctx context.Context) {
 			http.Handle("/", mdlwr(http.HandlerFunc(fileHandler)))
 		}
 		log.WithCtx(ctx).Infof("listen on http://0.0.0.0:%s", config.Port)
-		//生成wget命令
+		// 生成wget命令
 		getWgetCMD()
 		if err := server.ListenAndServe(); err != nil {
 			fmt.Println(err)
