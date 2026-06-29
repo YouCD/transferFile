@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/youcd/toolkit/log"
@@ -85,7 +86,20 @@ var rootCmd = &cobra.Command{
 				log.WithCtx(ctx).Warn("请指定文件夹")
 			}
 		}
-		<-ctx.Done()
+
+		// 轮询 ShutdownFlag, 文件下载完成后自动退出
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if config.ShutdownFlag {
+					stop()
+				}
+			}
+		}
 	},
 }
 
