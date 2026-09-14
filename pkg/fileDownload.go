@@ -380,6 +380,7 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 <!DOCTYPE html>
 <html>
 <head>
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 	<title>{{.Title}}</title>
 	<style>
 		body { font-family: Arial, sans-serif; margin: 40px; }
@@ -398,6 +399,19 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 		.progress-bar { width: 100%; height: 20px; background-color: #f0f0f0; border-radius: 10px; overflow: hidden; }
 		.progress-fill { height: 100%; width: 0%; background-color: #4CAF50; transition: width 0.3s ease; }
 		.progress-text { text-align: center; margin-top: 5px; font-weight: bold; }
+		.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+		table { min-width: 480px; }
+		@media (max-width: 640px) {
+			body { margin: 10px; }
+			h1 { font-size: 1.4em; }
+			.hide-mobile { display: none; }
+			table { min-width: 0; }
+			th, td { padding: 6px 4px; }
+			.upload-form { margin: 10px 0; padding: 10px; }
+			.upload-form h3 { font-size: 1em; margin-bottom: 8px; }
+			.upload-form input[type="file"] { font-size: 16px; width: 100%; box-sizing: border-box; }
+			.delete-btn { padding: 8px 12px; font-size: 14px; }
+		}
 	</style>
 	<script>
 		function deleteFile(filePath) {
@@ -496,13 +510,14 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 		</form>
 	</div>
 	
+	<div class="table-wrap">
 	<table>
 		<thead>
 			<tr>
 				<th>Name</th>
 				<th class="size">Size</th>
-				<th>Type</th>
-				<th>Modified</th>
+				<th class="hide-mobile">Type</th>
+				<th class="hide-mobile">Modified</th>
 				<th class="actions">Actions</th>
 			</tr>
 		</thead>
@@ -517,8 +532,8 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 					{{end}}
 				</td>
 				<td class="size">{{.Size}}</td>
-				<td>{{.Type}}</td>
-				<td>{{.Modified}}</td>
+				<td class="hide-mobile">{{.Type}}</td>
+				<td class="hide-mobile">{{.Modified}}</td>
 				<td class="actions">
 					{{if ne .Name ".."}}
 						<button class="delete-btn" onclick="deleteFile('{{.Path}}')">删除</button>
@@ -530,6 +545,7 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 			{{end}}
 		</tbody>
 	</table>
+	</div>
 	<hr>
 	<address>File Server</address>
 </body>
