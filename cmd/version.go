@@ -6,7 +6,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-//nolint:gochecknoglobals
+//nolint:gochecknoglobals // package-level variables set at build time via -ldflags
 var (
 	Version   string
 	commitID  string
@@ -15,7 +15,7 @@ var (
 	buildUser string
 )
 
-//nolint:gochecknoglobals,forbidigo
+//nolint:gochecknoglobals,forbidigo // cobra command registered in init()
 var versionCmd = &cobra.Command{
 	Use:     "version",
 	Short:   "Print the version info of " + Name,

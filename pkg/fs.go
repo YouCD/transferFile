@@ -111,8 +111,9 @@ func (f *Fs) Rendering(fullName string) ([]byte, error) {
 
 func NewServer() *http.Server {
 	return &http.Server{
-		Addr:        GetIP() + ":" + config.Port,
-		IdleTimeout: 5 * time.Second, // 设置IdleTimeout
-		Handler:     handlers.LoggingHandler(os.Stdout, http.DefaultServeMux),
+		Addr:              GetIP() + ":" + config.Port,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       5 * time.Second, // 设置IdleTimeout
+		Handler:           handlers.LoggingHandler(os.Stdout, http.DefaultServeMux),
 	}
 }

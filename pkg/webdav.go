@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/youcd/toolkit/log"
 	"golang.org/x/net/webdav"
@@ -37,8 +38,9 @@ func StartWebDavServer(dir, username, password, port string) error {
 	handler := WebDavHandler(dir, username, password)
 
 	server := &http.Server{
-		Addr:    GetIP() + ":" + port,
-		Handler: handler,
+		Addr:              GetIP() + ":" + port,
+		ReadHeaderTimeout: 10 * time.Second,
+		Handler:           handler,
 	}
 	log.WithCtx(context.Background()).Infof("Starting WebDAV server on %s:%s with basic auth", GetIP(), port)
 	log.WithCtx(context.Background()).Infof("Directory: %s", dir)

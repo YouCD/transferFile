@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -41,7 +40,7 @@ func init() {
 
 var rootCmd = &cobra.Command{
 	Use:  Name,
-	Long: fmt.Sprintf("%s is a tool for transferring files and folders between devices over a network.", Name),
+	Long: Name + " is a tool for transferring files and folders between devices over a network.",
 	Args: func(cmd *cobra.Command, args []string) error {
 		// 如果使用 --sw 标志,则不需要位置参数
 		sw, _ := cmd.Flags().GetBool("sw")

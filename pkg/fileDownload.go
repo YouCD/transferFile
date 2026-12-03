@@ -40,12 +40,12 @@ func getWgetCMD() {
 			config.FileOrDir += "/"
 		}
 		err := filepath.Walk(config.FileOrDir,
-			func(path string, info os.FileInfo, err error) error {
+			func(path string, _ os.FileInfo, err error) error {
 				if err != nil {
 					return err
 				}
 				if !IsDir(path) {
-					fmt.Println(fmt.Sprintf("wget http://%s:%s/%s", ip, config.Port, strings.ReplaceAll(path, config.FileOrDir, "")))
+					fmt.Printf("wget http://%s:%s/%s\n", ip, config.Port, strings.ReplaceAll(path, config.FileOrDir, ""))
 				}
 				return nil
 			})
@@ -54,7 +54,7 @@ func getWgetCMD() {
 		}
 	case !IsDir(config.FileOrDir):
 		base := path.Base(config.FileOrDir)
-		fmt.Println(fmt.Sprintf("wget http://%s:%s/%s", ip, config.Port, base))
+		fmt.Printf("wget http://%s:%s/%s\n", ip, config.Port, base)
 	}
 }
 
@@ -216,7 +216,11 @@ func (h *customHandler) handleUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error retrieving file: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			log.WithCtx(r.Context()).Errorf("failed to close uploaded file: %v", err)
+		}
+	}()
 
 	// Get the target directory from URL path
 	relPath, ok := strings.CutPrefix(r.URL.Path, "/upload/")
@@ -242,13 +246,16 @@ func (h *customHandler) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	//nolint:gosec // G703 false positive: uploadDir is validated above and the filename is reduced to a single component by path.Base
 	dst, err := os.Create(targetPath)
 	if err != nil {
 		http.Error(w, "Unable to create file: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	defer dst.Close()
+	defer func() {
+		if err := dst.Close(); err != nil {
+			log.WithCtx(r.Context()).Errorf("failed to close uploaded file: %v", err)
+		}
+	}()
 
 	// Copy the uploaded file to the target
 	_, err = io.Copy(dst, file)
@@ -270,7 +277,11 @@ func serveFile(w http.ResponseWriter, r *http.Request, fs http.FileSystem, name 
 		http.Error(w, msg, code)
 		return
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			log.WithCtx(r.Context()).Errorf("failed to close file: %v", err)
+		}
+	}()
 
 	d, err := f.Stat()
 	if err != nil {
@@ -387,7 +398,7 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 	}
 
 	data := PageData{
-		Title:       fmt.Sprintf("Index of %s", name),
+		Title:       "Index of " + name,
 		CurrentPath: r.URL.Path,
 		Entries:     entries,
 	}
@@ -589,7 +600,7 @@ func serveTemplateFile(w http.ResponseWriter, r *http.Request, fs http.FileSyste
 		http.Error(w, "Failed to open file", http.StatusInternalServerError)
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	content, err := io.ReadAll(f)
 	if err != nil {
@@ -672,11 +683,8 @@ func FileDownload(ctx context.Context) {
 		}
 	}()
 
-	for {
-		select {
-		case <-ctx.Done():
-			_ = server.Shutdown(ctx)
-			return
-		}
+	for range ctx.Done() {
+		_ = server.Shutdown(ctx)
+		return
 	}
 }
