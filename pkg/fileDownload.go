@@ -3,6 +3,7 @@ package pkg
 import (
 	"context"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"os"
@@ -54,7 +55,6 @@ func getWgetCMD() {
 	case !IsDir(config.FileOrDir):
 		base := path.Base(config.FileOrDir)
 		fmt.Println(fmt.Sprintf("wget http://%s:%s/%s", ip, config.Port, base))
-
 	}
 }
 
@@ -138,12 +138,12 @@ type customHandler struct {
 
 func (h *customHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Handle file deletion
-	if r.Method == "DELETE" {
+	if r.Method == http.MethodDelete {
 		h.handleDelete(w, r)
 		return
 	}
 	// Handle file upload
-	if r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/upload") {
+	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/upload") {
 		h.handleUpload(w, r)
 		return
 	}
@@ -158,29 +158,35 @@ func (h *customHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // handleDelete handles file deletion requests
 func (h *customHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "DELETE" {
+	if r.Method != http.MethodDelete {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 
 	// Get the file path from URL
-	filePath := strings.TrimPrefix(r.URL.Path, "/delete")
+	filePath := strings.TrimPrefix(r.URL.Path, "/delete/")
 	if filePath == "" {
 		http.Error(w, "File path not specified", http.StatusBadRequest)
 		return
 	}
+	// Reject traversal segments so the path can never escape the root
+	if strings.Contains(filePath, "..") {
+		http.Error(w, "Invalid file path", http.StatusBadRequest)
+		return
+	}
 
 	// Convert to file system path
-	rootDir := string(h.root.(http.Dir))
-	fsPath := filepath.Join(rootDir, filePath)
+	fsPath := filepath.Join(config.FileOrDir, filePath)
 
 	// Check if file exists
+	//nolint:gosec // G703 false positive: filePath is root-relative and ".." is rejected above
 	if _, err := os.Stat(fsPath); os.IsNotExist(err) {
 		http.Error(w, "File does not exist", http.StatusNotFound)
 		return
 	}
 
 	// Remove the file or directory
+	//nolint:gosec // G703 false positive: filePath is root-relative and ".." is rejected above
 	if err := os.RemoveAll(fsPath); err != nil {
 		http.Error(w, "Unable to delete file: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -188,12 +194,12 @@ func (h *customHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
 
 	// Send success response
 	w.WriteHeader(http.StatusOK)
-	fmt.Fprintf(w, "File %s deleted successfully", filePath)
+	_, _ = fmt.Fprintf(w, "File %s deleted successfully", html.EscapeString(filePath))
 }
 
 // handleUpload handles file upload requests
 func (h *customHandler) handleUpload(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "POST" {
+	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
@@ -213,32 +219,30 @@ func (h *customHandler) handleUpload(w http.ResponseWriter, r *http.Request) {
 	defer file.Close()
 
 	// Get the target directory from URL path
-	relPath := strings.TrimPrefix(r.URL.Path, "/upload")
-	if relPath == "" || relPath == "/" {
-		relPath = "/"
-	} else {
-		relPath = path.Clean("/" + relPath)
+	relPath, ok := strings.CutPrefix(r.URL.Path, "/upload/")
+	if !ok {
+		relPath = ""
+	}
+	// Reject traversal segments so the path can never escape the root
+	if strings.Contains(relPath, "..") {
+		http.Error(w, "Invalid upload path", http.StatusBadRequest)
+		return
 	}
 
 	// Convert to file system path
-	rootDir := string(h.root.(http.Dir))
-	var uploadDir string
-	if relPath == "/" {
-		uploadDir = rootDir
-	} else {
-		relPathClean := strings.TrimPrefix(relPath, "/")
-		uploadDir = filepath.Join(rootDir, relPathClean)
-	}
+	uploadDir := filepath.Join(config.FileOrDir, relPath)
 
-	// Create the target file
-	targetPath := filepath.Join(uploadDir, handler.Filename)
+	// Create the target file (path.Base strips any directory components from the client-supplied filename)
+	targetPath := filepath.Join(uploadDir, path.Base(handler.Filename))
 
 	// Ensure the target directory exists
+	//nolint:gosec // G703 false positive: relPath is root-relative and ".." is rejected above
 	if err := os.MkdirAll(uploadDir, 0o755); err != nil {
 		http.Error(w, "Unable to create directory: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 
+	//nolint:gosec // G703 false positive: uploadDir is validated above and the filename is reduced to a single component by path.Base
 	dst, err := os.Create(targetPath)
 	if err != nil {
 		http.Error(w, "Unable to create file: "+err.Error(), http.StatusInternalServerError)
@@ -253,8 +257,9 @@ func (h *customHandler) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Redirect back to the directory
-	http.Redirect(w, r, relPath, http.StatusSeeOther)
+	// Redirect back to the directory (always a relative path under the server root)
+	w.Header().Set("Location", "/"+relPath)
+	w.WriteHeader(http.StatusSeeOther)
 }
 
 // serveFile serves the file or directory at the given path
@@ -277,7 +282,9 @@ func serveFile(w http.ResponseWriter, r *http.Request, fs http.FileSystem, name 
 	if d.IsDir() {
 		// Try to redirect if the directory name doesn't end in a slash
 		if !strings.HasSuffix(r.URL.Path, "/") {
-			http.Redirect(w, r, r.URL.Path+"/", http.StatusMovedPermanently)
+			// r.URL.Path is always a relative server path, safe to redirect to
+			w.Header().Set("Location", r.URL.Path+"/")
+			w.WriteHeader(http.StatusMovedPermanently)
 			return
 		}
 
@@ -293,7 +300,12 @@ func serveFile(w http.ResponseWriter, r *http.Request, fs http.FileSystem, name 
 	}
 
 	// Serve the file
-	http.ServeContent(w, r, d.Name(), d.ModTime(), f.(io.ReadSeeker))
+	rs, ok := f.(io.ReadSeeker)
+	if !ok {
+		http.Error(w, "File is not seekable", http.StatusInternalServerError)
+		return
+	}
+	http.ServeContent(w, r, d.Name(), d.ModTime(), rs)
 }
 
 // DirEntry represents a directory entry for the template
@@ -362,7 +374,12 @@ func serveDirectory(w http.ResponseWriter, r *http.Request, f http.File, name st
 			entry.Size = "-"
 			entry.Modified = d.ModTime().Format("2006-01-02 15:04:05")
 		} else {
-			entry.Size = humanize.Bytes(uint64(d.Size()))
+			size := d.Size()
+			if size < 0 {
+				entry.Size = "0 B"
+			} else {
+				entry.Size = humanize.Bytes(uint64(size))
+			}
 			entry.Modified = d.ModTime().Format("2006-01-02 15:04:05")
 		}
 
@@ -604,7 +621,7 @@ func serveTemplateFile(w http.ResponseWriter, r *http.Request, fs http.FileSyste
 }
 
 // toHTTPError returns the HTTP error code corresponding to the given error
-func toHTTPError(err error) (msg string, httpStatus int) {
+func toHTTPError(err error) (string, int) {
 	if os.IsNotExist(err) {
 		return "404 Not Found", http.StatusNotFound
 	}
@@ -624,7 +641,7 @@ func FileDownload(ctx context.Context) {
 			config.Keep = true
 			// 添加删除文件的处理
 			http.HandleFunc("/delete/", func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == "DELETE" {
+				if r.Method == http.MethodDelete {
 					customHandler := &customHandler{root: http.Dir(config.FileOrDir)}
 					customHandler.handleDelete(w, r)
 				} else {

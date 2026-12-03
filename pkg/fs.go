@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
@@ -23,6 +24,9 @@ type Fs struct {
 	Dir string
 }
 
+// errUnsafePath is returned when a requested path is not a valid file-system path.
+var errUnsafePath = errors.New("http: invalid or unsafe file path")
+
 func (f *Fs) Open(name string) (http.File, error) {
 	p := path.Clean("/" + name)[1:]
 	if p == "" {
@@ -30,7 +34,7 @@ func (f *Fs) Open(name string) (http.File, error) {
 	}
 	p, err := filepath.Localize(p)
 	if err != nil {
-		return nil, errors.New("http: invalid or unsafe file path")
+		return nil, errUnsafePath
 	}
 	dir := f.Dir
 	if dir == "" {
@@ -47,16 +51,16 @@ func (f *Fs) Open(name string) (http.File, error) {
 		temp, err := os.CreateTemp("", "install.sh")
 		if err != nil {
 			log.WithCtx(context.Background()).Error("error:", err)
-			return nil, err
+			return nil, fmt.Errorf("create temp file: %w", err)
 		}
 		if _, err = temp.Write(content); err != nil {
 			log.WithCtx(context.Background()).Error("error:", err)
-			return nil, err
+			return nil, fmt.Errorf("write temp file: %w", err)
 		}
 		return temp, nil
 	}
 
-	file, err := os.Open(fullName)
+	file, err := os.Open(fullName) //nolint:gosec // G703 false positive: p passed filepath.Localize, which rejects unsafe/traversal paths
 	if err != nil {
 		return nil, mapOpenError(err, fullName, filepath.Separator, os.Stat)
 	}
@@ -85,12 +89,12 @@ func mapOpenError(originalErr error, name string, sep rune, stat func(string) (f
 	return originalErr
 }
 
-func (f *Fs) Rendering(fullName string) (content []byte, err error) {
+func (f *Fs) Rendering(fullName string) ([]byte, error) {
 	t := template.New("install.sh")
 	files, err := t.ParseFiles(fullName)
 	if err != nil {
 		log.WithCtx(context.Background()).Error("error:", err)
-		return nil, err
+		return nil, fmt.Errorf("parse template %s: %w", fullName, err)
 	}
 	var c bytes.Buffer
 	dataMap := map[string]string{
@@ -98,9 +102,9 @@ func (f *Fs) Rendering(fullName string) (content []byte, err error) {
 		"Port": config.Port,
 	}
 
-	if err = files.Execute(&c, dataMap); err != nil {
+	if err := files.Execute(&c, dataMap); err != nil {
 		log.WithCtx(context.Background()).Error("error:", err)
-		return nil, err
+		return nil, fmt.Errorf("execute template %s: %w", fullName, err)
 	}
 	return c.Bytes(), nil
 }

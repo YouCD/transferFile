@@ -2,6 +2,7 @@ package pkg
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	"github.com/youcd/toolkit/log"
@@ -42,5 +43,5 @@ func StartWebDavServer(dir, username, password, port string) error {
 	log.WithCtx(context.Background()).Infof("Starting WebDAV server on %s:%s with basic auth", GetIP(), port)
 	log.WithCtx(context.Background()).Infof("Directory: %s", dir)
 	log.WithCtx(context.Background()).Infof("Username: %s", username)
-	return server.ListenAndServe()
+	return fmt.Errorf("webdav server: %w", server.ListenAndServe())
 }

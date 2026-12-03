@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -20,6 +21,9 @@ var (
 	webdavUser string
 	webdavPass string
 	webdavPort string
+
+	// errFileOrDirRequired is returned when no file or directory argument is given.
+	errFileOrDirRequired = errors.New("请指定文件或文件夹")
 )
 
 func init() {
@@ -45,7 +49,7 @@ var rootCmd = &cobra.Command{
 			return nil
 		}
 		if len(args) == 0 {
-			return fmt.Errorf("请指定文件或文件夹")
+			return errFileOrDirRequired
 		}
 		return nil
 	},

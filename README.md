@@ -27,23 +27,29 @@ go build -o transferFile .
 
 ### 使用Docker运行
 
-#### 构建Docker镜像
+#### 构建Docker镜像（本地）
 
 ```bash
 docker build -t transferfile .
 ```
 
+#### 从 GitHub Container Registry 拉取镜像（推荐）
+
+```bash
+docker login ghcr.io
+docker pull ghcr.io/YouCD/transferfile:next
+```
+
 #### 运行Docker容器
 
 ```bash
-docker run -d -p 9090:9090 --name transferfile -p 9090 .
+docker run -d -p 9090:9090 --name transferfile ghcr.io/YouCD/transferfile:next
 ```
-
 
 你也可以挂载一个本地目录到容器中，以便在本地访问上传的文件：
 
 ```bash
-docker run -d -p 9090:9090 -v /path/to/local/directory:/app/files --name transferfile -p 9090 /app/files
+docker run -d -p 9090:9090 -v /path/to/local/directory:/app/files --name transferfile ghcr.io/YouCD/transferfile:next
 ```
 
 其中`/path/to/local/directory`替换为你本地的目录路径，`/app/files`是容器内存储文件的目录。
